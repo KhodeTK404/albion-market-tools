@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
 
 permissions:
   actions: read
@@ -24,9 +26,26 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-      - name: Prepare static site
+      - name: Validate catalog builder and browser script
         run: |
-          mkdir site
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          source = Path('scripts/build_recipe_catalog.py').read_text(encoding='utf-8')
+          compile(source, 'scripts/build_recipe_catalog.py', 'exec')
+          html = Path('index.html').read_text(encoding='utf-8')
+          scripts = re.findall(r'<script>(.*?)</script>', html, re.DOTALL)
+          if len(scripts) != 1:
+              raise SystemExit('Expected exactly one inline browser script')
+          Path('/tmp/albion-market-tools.js').write_text(scripts[0], encoding='utf-8')
+          PY
+          node --check /tmp/albion-market-tools.js
+      - name: Prepare recipe catalog and static site
+        run: |
+          mkdir -p site
+          curl --retry 3 --retry-delay 2 -fsSL https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/items.json -o /tmp/albion-items.json
+          curl --retry 3 --retry-delay 2 -fsSL https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/formatted/items.txt -o /tmp/albion-items.txt
+          python3 scripts/build_recipe_catalog.py /tmp/albion-items.json /tmp/albion-items.txt site/recipes.json
           cp index.html site/index.html
           touch site/.nojekyll
       - name: Configure Pages
